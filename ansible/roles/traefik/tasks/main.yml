@@ -1,0 +1,44 @@
+# Une seule exécution, sur le premier manager joignable du play
+- name: Déploiement Traefik
+  run_once: true
+  block:
+    - name: Réseau overlay partagé avec Traefik
+      community.docker.docker_network:
+        name: "{{ traefik_network }}"
+        driver: overlay
+        attachable: true
+        scope: swarm
+        driver_options: "{{ {'encrypted': 'true'} if traefik_network_encrypted else {} }}"
+
+    - name: Dossier des stacks
+      ansible.builtin.file:
+        path: "{{ traefik_stack_dir }}"
+        state: directory
+        mode: "0750"
+
+    - name: Fichier de stack Traefik
+      ansible.builtin.template:
+        src: traefik-stack.yml.j2
+        dest: "{{ traefik_stack_dir }}/traefik.yml"
+        mode: "0640"
+
+    - name: Déployer Traefik
+      community.docker.docker_stack:
+        name: traefik
+        compose: ["{{ traefik_stack_dir }}/traefik.yml"]
+        state: present
+
+    - name: Stack de test whoami
+      when: traefik_deploy_whoami | bool
+      block:
+        - name: Fichier de stack whoami
+          ansible.builtin.template:
+            src: whoami-stack.yml.j2
+            dest: "{{ traefik_stack_dir }}/whoami.yml"
+            mode: "0640"
+
+        - name: Déployer whoami
+          community.docker.docker_stack:
+            name: whoami
+            compose: ["{{ traefik_stack_dir }}/whoami.yml"]
+            state: present

@@ -1,0 +1,18 @@
+# Version de Docker épinglée (identique en lab et en prod).
+# Lister les versions dispo : apt-cache madison docker-ce
+# Vide = dernière version du dépôt (déconseillé en prod).
+docker_version: "29.9.3"
+_docker_pin: "{{ '=5:' ~ docker_version ~ '*' if docker_version else '' }}"
+docker_packages:
+  - "docker-ce{{ _docker_pin }}"
+  - "docker-ce-cli{{ _docker_pin }}"
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# Logs des conteneurs : 5 fichiers de 20 Mo = 100 Mo max par conteneur
+docker_log_max_size: 20m
+docker_log_max_file: 5
+
+# Membres du groupe docker (= accès root). Vide par défaut, le lab y met vagrant.
+docker_users: []

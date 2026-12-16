@@ -1,0 +1,50 @@
+- name: Pare-feu (ufw)
+  when: firewall_enabled | bool
+  block:
+    - name: Le réseau du cluster doit être défini
+      ansible.builtin.assert:
+        that: firewall_cluster_cidr | default('') | length > 0
+        fail_msg: "Définir cluster_cidr dans group_vars (ex. 10.10.10.0/24)"
+        quiet: true
+
+    - name: Installer ufw
+      ansible.builtin.apt:
+        name: ufw
+        cache_valid_time: 3600
+
+    # SSH autorisé AVANT d'activer le pare-feu, sinon on se coupe la branche
+    - name: Autoriser SSH
+      community.general.ufw:
+        rule: allow
+        port: "{{ ansible_port | default(22) | string }}"   # le port réellement utilisé par Ansible
+        proto: tcp
+        from_ip: "{{ item }}"
+      loop: "{{ firewall_ssh_sources }}"
+
+    - name: Autoriser les ports Swarm depuis le réseau du cluster
+      community.general.ufw:
+        rule: allow
+        port: "{{ item.port }}"
+        proto: "{{ item.proto }}"
+        from_ip: "{{ firewall_cluster_cidr }}"
+      loop: "{{ firewall_swarm_ports }}"
+
+    - name: Autoriser ESP (IPsec des réseaux overlay chiffrés)
+      community.general.ufw:
+        rule: allow
+        proto: esp
+        from_ip: "{{ firewall_cluster_cidr }}"
+
+    - name: Autoriser HTTP/HTTPS sur les managers
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: "{{ firewall_manager_ports }}"
+      when: inventory_hostname in groups['swarm_managers']
+
+    - name: Tout le reste est refusé en entrée, puis activation
+      community.general.ufw:
+        state: enabled
+        default: deny
+        direction: incoming

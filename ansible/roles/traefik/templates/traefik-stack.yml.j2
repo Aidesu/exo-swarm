@@ -1,0 +1,76 @@
+services:
+  # Seul service qui touche au socket Docker : API en lecture seule, filtrée.
+  # Traefik ne voit plus le socket directement (s'il est compromis, le cluster ne l'est pas).
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:{{ traefik_socket_proxy_version }}
+    environment:
+      SERVICES: "1"
+      TASKS: "1"
+      NETWORKS: "1"
+      NODES: "1"
+      INFO: "1"
+      VERSION: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - socket-proxy
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.role == manager
+
+  traefik:
+    image: traefik:{{ traefik_version }}
+    command:
+      - --providers.swarm.endpoint=tcp://socket-proxy:2375
+      - --providers.swarm.exposedByDefault=false
+      - --providers.swarm.network={{ traefik_network }}
+      - --entrypoints.web.address=:80
+      - --ping=true
+{% if traefik_dashboard_enabled %}
+      - --api.dashboard=true
+{% endif %}
+      - --log.level=INFO
+      - --accesslog=true
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    ports:
+      # mode host : chaque manager écoute directement, l'IP client est conservée
+      - { target: 80, published: 80, protocol: tcp, mode: host }
+    networks:
+      - {{ traefik_network }}
+      - socket-proxy
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.role == manager
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: stop-first          # obligatoire avec un port en mode host
+        failure_action: rollback
+{% if traefik_dashboard_enabled %}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.dashboard.rule=Host(`traefik.{{ traefik_domain }}`)
+        - traefik.http.routers.dashboard.entrypoints=web
+        - traefik.http.routers.dashboard.service=api@internal
+        # port factice exigé par le provider Swarm (le service réel est api@internal)
+        - traefik.http.services.dashboard.loadbalancer.server.port=8080
+{% endif %}
+
+networks:
+  {{ traefik_network }}:
+    external: true
+  socket-proxy:
+    driver: overlay
+    internal: true               # pas de sortie, joignable uniquement par Traefik
+    driver_opts:
+      encrypted: "true"

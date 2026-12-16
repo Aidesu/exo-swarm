@@ -1,0 +1,6 @@
+# Versions bornées : même comportement en lab et en prod, pas de surprise au prochain install
+collections:
+  - name: community.docker
+    version: ">=5.4.0,<6.0.0"
+  - name: community.general        # module ufw (rôle firewall)
+    version: ">=14.0.0,<15.0.0"

@@ -1,0 +1,21 @@
+- name: Socle commun, pare-feu et Docker
+  hosts: swarm
+  become: true
+  roles:
+    - common
+    - firewall
+    - docker
+
+- name: Cluster Swarm
+  hosts: swarm
+  become: true
+  roles:
+    - swarm
+
+# Joué sur tous les managers, mais chaque tâche ne s'exécute qu'une fois (run_once),
+# sur le premier manager joignable : plus de dépendance à manager1.
+- name: Traefik
+  hosts: swarm_managers
+  become: true
+  roles:
+    - traefik

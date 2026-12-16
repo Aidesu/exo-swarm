@@ -1,0 +1,8 @@
+# Un nœud à la fois : redémarrer Docker sur tous les managers en même temps
+# ferait perdre le quorum Raft.
+- name: Redémarrer Docker
+  ansible.builtin.shell: |
+    systemctl restart docker
+    timeout 120 sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done'
+  throttle: 1
+  changed_when: true

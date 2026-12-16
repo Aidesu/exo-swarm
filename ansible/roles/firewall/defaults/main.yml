@@ -1,0 +1,13 @@
+firewall_enabled: true
+# Réseau du cluster : défini dans l'inventaire (cluster_cidr)
+firewall_cluster_cidr: "{{ cluster_cidr }}"
+# Sources autorisées en SSH ("any" = partout)
+firewall_ssh_sources: ["any"]
+# Ports Swarm, ouverts uniquement depuis le réseau du cluster
+firewall_swarm_ports:
+  - { port: "2377", proto: tcp }   # gestion du cluster (managers)
+  - { port: "7946", proto: tcp }   # découverte des nœuds
+  - { port: "7946", proto: udp }
+  - { port: "4789", proto: udp }   # trafic overlay (VXLAN) : jamais exposé à Internet
+# Ports publics sur les managers (Traefik)
+firewall_manager_ports: ["80", "443"]

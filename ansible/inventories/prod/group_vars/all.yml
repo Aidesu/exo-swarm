@@ -1,0 +1,16 @@
+ansible_user: deploy          # utilisateur sudo sur les serveurs
+
+# Réseau du cluster : à adapter (ports Swarm ouverts uniquement depuis ce réseau)
+cluster_cidr: 192.0.2.0/24
+# Restreindre SSH au réseau d'administration si possible, ex. ["10.0.0.0/24"]
+firewall_ssh_sources: ["any"]
+
+# Personne dans le groupe docker en prod (équivalent root) : on passe par sudo
+docker_users: []
+
+traefik_domain: example.internal
+traefik_dashboard_enabled: false
+traefik_deploy_whoami: false
+
+# Les versions (Docker, Traefik, images) sont épinglées dans les defaults des rôles :
+# le lab teste exactement ce qui part en prod. Ne pas les surcharger ici.

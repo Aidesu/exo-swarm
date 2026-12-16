@@ -1,0 +1,11 @@
+- name: Paquets de base
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, gnupg, chrony, python3-apt]
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Synchronisation de l'heure (indispensable pour Raft et TLS)
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true

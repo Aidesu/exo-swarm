@@ -1,0 +1,12 @@
+# Versions épinglées (tag précis, pas de tag flottant) : identiques en lab et en prod
+traefik_version: "v3.7.22"
+traefik_socket_proxy_version: "v0.5.0"     # tecnativa/docker-socket-proxy
+traefik_whoami_version: "v1.12.0"           # traefik/whoami
+
+traefik_network: traefik-public
+# Chiffrement IPsec du trafic overlay entre nœuds (nécessite ESP ouvert : rôle firewall)
+traefik_network_encrypted: true
+traefik_domain: example.internal
+traefik_dashboard_enabled: false
+traefik_deploy_whoami: false
+traefik_stack_dir: /opt/stacks

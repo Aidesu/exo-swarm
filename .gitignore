@@ -1,0 +1,16 @@
+# Lab Vagrant local (Vagrantfile, clé SSH générée, état des VM) : jamais commités
+Vagrantfile
+.vagrant/
+.keys/
+
+# Ansible
+*.retry
+.ansible/
+ansible/collections/
+
+# Éditeurs / système
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store

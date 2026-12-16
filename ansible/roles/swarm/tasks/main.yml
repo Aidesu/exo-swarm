@@ -1,0 +1,84 @@
+# Le manager de référence n'est plus fixé à manager1 : on prend un manager qui fait
+# DÉJÀ partie du Swarm. On n'initialise un cluster que si aucun manager n'en fait partie.
+
+- name: Lire l'état Swarm local
+  ansible.builtin.command:
+    cmd: "docker info --format '{% raw %}{{.Swarm.LocalNodeState}} {{.Swarm.ControlAvailable}}{% endraw %}'"
+  register: swarm_local
+  changed_when: false
+
+- name: Mémoriser l'état et l'adresse de chaque nœud
+  ansible.builtin.set_fact:
+    swarm_addr: "{{ swarm_advertise_addr }}"
+    swarm_local_state: "{{ swarm_local.stdout.split()[0] }}"
+    swarm_is_manager: "{{ swarm_local.stdout.split()[1] | bool }}"
+
+# Calculé à l'identique sur chaque hôte (managers injoignables exclus)
+- name: Choisir le manager de référence
+  ansible.builtin.set_fact:
+    swarm_active_managers: "{{ _active }}"
+    swarm_bootstrap: "{{ (_active or _reachable) | first }}"
+    swarm_needs_init: "{{ _active | length == 0 }}"
+  vars:
+    _reachable: "{{ groups['swarm_managers'] | select('in', ansible_play_hosts) | list }}"  # garde l'ordre de l'inventaire
+    _active: >-
+      {{ _reachable | map('extract', hostvars)
+         | selectattr('swarm_local_state', 'equalto', 'active')
+         | selectattr('swarm_is_manager')
+         | map(attribute='inventory_hostname') | list }}
+
+# Si un manager est injoignable, on ne sait pas s'il porte déjà un cluster :
+# initialiser créerait un second Swarm séparé (split brain). On s'arrête.
+- name: Garde-fou contre la création d'un second cluster
+  ansible.builtin.assert:
+    that: >-
+      not swarm_needs_init
+      or (groups['swarm_managers'] | difference(ansible_play_hosts) | length == 0)
+    fail_msg: >-
+      Aucun manager actif trouvé et certains managers sont injoignables :
+      initialisation refusée pour ne pas créer un second cluster.
+    quiet: true
+  run_once: true
+
+- name: Initialiser le Swarm (premier déploiement uniquement)
+  community.docker.docker_swarm:
+    state: present
+    advertise_addr: "{{ swarm_addr }}"
+  when:
+    - swarm_needs_init
+    - inventory_hostname == swarm_bootstrap
+
+- name: Récupérer les tokens de jonction
+  community.docker.docker_swarm_info:
+  delegate_to: "{{ swarm_bootstrap }}"
+  run_once: true
+  register: swarm_info
+
+- name: Adresses de jonction (tous les managers actifs)
+  ansible.builtin.set_fact:
+    swarm_join_addrs: >-
+      {{ (swarm_active_managers or [swarm_bootstrap])
+         | map('extract', hostvars, 'swarm_addr')
+         | map('regex_replace', '$', ':2377') | list }}
+
+- name: Joindre les autres managers (un par un pour ne pas casser le quorum)
+  community.docker.docker_swarm:
+    state: join
+    advertise_addr: "{{ swarm_addr }}"
+    join_token: "{{ swarm_info.swarm_facts.JoinTokens.Manager }}"
+    remote_addrs: "{{ swarm_join_addrs }}"
+  when:
+    - inventory_hostname in groups['swarm_managers']
+    - inventory_hostname != swarm_bootstrap
+    - swarm_local_state != 'active'
+  throttle: 1
+
+- name: Joindre les workers
+  community.docker.docker_swarm:
+    state: join
+    advertise_addr: "{{ swarm_addr }}"
+    join_token: "{{ swarm_info.swarm_facts.JoinTokens.Worker }}"
+    remote_addrs: "{{ swarm_join_addrs }}"
+  when:
+    - inventory_hostname in groups['swarm_workers']
+    - swarm_local_state != 'active'

@@ -1,0 +1,2 @@
+# Adresse annoncée : celle du réseau du cluster (pas l'interface NAT de Vagrant)
+swarm_advertise_addr: "{{ ansible_host }}"

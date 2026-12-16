@@ -1,0 +1,13 @@
+ansible_user: vagrant
+# Le lab est recréé souvent : on accepte les nouvelles clés d'hôte
+ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+
+# Réseau du cluster (pare-feu : ports Swarm ouverts uniquement depuis ce réseau)
+cluster_cidr: 10.10.10.0/24
+
+# En lab, l'utilisateur vagrant peut lancer docker sans sudo (pratique pour les tests)
+docker_users: [vagrant]
+
+traefik_domain: lab.local
+traefik_dashboard_enabled: true
+traefik_deploy_whoami: true

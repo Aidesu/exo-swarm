@@ -2,7 +2,7 @@
 
 Guide pour l'équipe : comment mettre une application en ligne sur le cluster, la mettre à jour, la surveiller et revenir en arrière.
 
-> L'installation du cluster lui-même (Ansible, Vagrant) est décrite dans [README.md](README.md). Ce guide part du principe que le cluster tourne déjà.
+> L'installation du cluster lui-même (VM Proxmox, Ansible depuis la VM `infra`) est décrite dans [README.md](README.md). Ce guide part du principe que le cluster tourne déjà.
 
 ## Sommaire
 

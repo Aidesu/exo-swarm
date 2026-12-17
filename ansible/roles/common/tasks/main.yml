@@ -9,3 +9,15 @@
     name: chrony
     state: started
     enabled: true
+
+# Lu par la directive "sourcedir /etc/chrony/sources.d" du chrony.conf de Debian
+- name: Serveurs NTP internes
+  ansible.builtin.copy:
+    dest: /etc/chrony/sources.d/cluster.sources
+    content: |
+      {% for s in chrony_servers %}
+      server {{ s }} iburst
+      {% endfor %}
+    mode: "0644"
+  when: chrony_servers | length > 0
+  notify: Recharger les sources chrony

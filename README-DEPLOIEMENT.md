@@ -1,8 +1,8 @@
 # Déployer une application sur le cluster Swarm
 
-Guide pour l'équipe : comment mettre une application en ligne sur le cluster, la mettre à jour, la surveiller et revenir en arrière.
+Ce document s'adresse aux équipes de développement qui déploient une application sur le cluster Docker Swarm `devops.lab`. Il décrit la mise en ligne d'une application, sa mise à jour, sa supervision et le retour à une version précédente.
 
-> L'installation du cluster lui-même (VM Proxmox, Ansible depuis la VM `infra`) est décrite dans [README.md](README.md). Ce guide part du principe que le cluster tourne déjà.
+> L'installation du cluster lui-même (VM Proxmox, Ansible depuis la VM `infra`) est décrite dans [README.md](README.md). Ce document suppose que le cluster est opérationnel.
 
 ## Sommaire
 
@@ -12,9 +12,9 @@ Guide pour l'équipe : comment mettre une application en ligne sur le cluster, l
 4. [Vérifier et consulter les logs](#4-vérifier-et-consulter-les-logs)
 5. [Revenir en arrière](#5-revenir-en-arrière)
 6. [Secrets (mots de passe, clés d'API)](#6-secrets-mots-de-passe-clés-dapi)
-7. [Règles de l'équipe](#7-règles-de-léquipe)
+7. [Règles de déploiement](#7-règles-de-déploiement)
 8. [Dépannage](#8-dépannage)
-9. [Annexe : prérequis côté infra](#annexe--prérequis-côté-infra)
+9. [Annexe : prérequis côté Team Swarm](#annexe--prérequis-côté-team-swarm)
 
 ---
 
@@ -31,7 +31,7 @@ Guide pour l'équipe : comment mettre une application en ligne sur le cluster, l
                                                    pull de l'image ◄── workers
                                                                             │
                                                      Traefik voit les labels et
-                                                     publie http://monapp.<domaine>
+                                                     publie http://monapp.devops.lab
 ```
 
 | Outil | Rôle |
@@ -53,10 +53,10 @@ Il n'y a **rien à configurer dans Traefik** : il suffit de mettre les bons labe
 
 | Quoi | Qui le fait | Détail |
 |---|---|---|
-| Projet Harbor | admin Harbor | un projet par équipe ou par application, ex. `monprojet` |
-| 2 comptes robot Harbor | admin Harbor | un robot **push** (pour le build), un robot **pull** (pour le déploiement) |
-| Nom DNS | infra | `monapp.<domaine>` doit pointer vers les managers (ou vers le load balancer devant eux) |
-| Clé SSH de déploiement | infra | clé autorisée pour l'utilisateur `deploy-ci` sur les managers |
+| Projet Harbor | Team Harbor | un projet par équipe ou par application, ex. `monprojet` |
+| 2 comptes robot Harbor | Team Harbor | un robot **push** (pour le build), un robot **pull** (pour le déploiement) |
+| Nom DNS | Team PKI (Bind9 sur `infra`) | `monapp.devops.lab` doit pointer vers les managers (ou vers le load balancer devant eux) |
+| Clé SSH de déploiement | Team Swarm | clé autorisée pour l'utilisateur `deploy-ci` sur les managers |
 
 ### Étape 2 : ajouter un `Dockerfile` au dépôt
 
@@ -97,13 +97,13 @@ services:
         parallelism: 1
       labels:
         - traefik.enable=true
-        - traefik.http.routers.monapp.rule=Host(`monapp.example.internal`)
+        - traefik.http.routers.monapp.rule=Host(`monapp.devops.lab`)
         - traefik.http.routers.monapp.entrypoints=web
         - traefik.http.services.monapp.loadbalancer.server.port=8080
 
 networks:
   traefik-public:
-    external: true                         # réseau créé par l'infra, partagé avec Traefik
+    external: true                         # réseau créé par Team Swarm, partagé avec Traefik
 ```
 
 Attention : le nom du routeur (`routers.monapp`) et celui du service Traefik (`services.monapp`) doivent être **uniques sur tout le cluster**. On utilise le nom de l'application.
@@ -144,7 +144,7 @@ deploy_prod:
   extends: .deploy
   environment:
     name: production
-    url: http://monapp.example.internal
+    url: http://monapp.devops.lab
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual                         # la prod se déploie sur clic, jamais tout seul
@@ -160,20 +160,20 @@ deploy_prod:
 
 | Variable | Type | Valeur | Masquée |
 |---|---|---|---|
-| `HARBOR_HOST` | Variable | `harbor.example.internal` | non |
+| `HARBOR_HOST` | Variable | `harbor.devops.lab` | non |
 | `HARBOR_PUSH_USER` | Variable | nom du robot push | non |
 | `HARBOR_PUSH_PASSWORD` | Variable | secret du robot push | **oui** |
 | `HARBOR_PULL_USER` | Variable | nom du robot pull | non |
 | `HARBOR_PULL_PASSWORD` | Variable | secret du robot pull | **oui** |
 | `SWARM_MANAGER` | Variable | nom DNS des managers | non |
 | `SSH_PRIVATE_KEY` | **File** | clé privée de déploiement | (impossible pour une clé SSH) |
-| `SSH_KNOWN_HOSTS` | **File** | sortie de `ssh-keyscan <managers>` fournie par l'infra | non |
+| `SSH_KNOWN_HOSTS` | **File** | sortie de `ssh-keyscan <managers>` fournie par Team Swarm | non |
 
 Ces variables peuvent être définies **une fois au niveau du groupe GitLab** au lieu de chaque projet.
 
 ### Étape 6 : premier déploiement
 
-Pousser sur la branche principale, puis faire comme au quotidien (§3). Vérifier ensuite que `http://monapp.<domaine>` répond.
+Pousser sur la branche principale, puis faire comme au quotidien (§3). Vérifier ensuite que `http://monapp.devops.lab` répond.
 
 ---
 
@@ -191,7 +191,7 @@ Si le nouveau conteneur ne démarre pas, ou si son healthcheck échoue, Swarm **
 
 ## 4. Vérifier et consulter les logs
 
-Les commandes se lancent **sur un manager** (accès demandé à l'infra) :
+Les commandes se lancent **sur un manager** (accès demandé à Team Swarm) :
 
 ```bash
 docker stack ls                                  # toutes les applis déployées
@@ -252,7 +252,7 @@ printf '%s' 'le-mot-de-passe' | docker secret create monapp_db_password_v1 -
 
 ---
 
-## 7. Règles de l'équipe
+## 7. Règles de déploiement
 
 - **Nommage** : stack = nom de l'appli (`monapp`), routeur et service Traefik = nom de l'appli, secrets préfixés par le nom de l'appli et suffixés par une version (`monapp_xxx_v1`).
 - **Images** : toujours taguées avec le commit. `latest` est interdit.
@@ -261,8 +261,8 @@ printf '%s' 'le-mot-de-passe' | docker secret create monapp_db_password_v1 -
 - **Ressources** : toujours des `limits`. Une appli sans limite peut saturer un worker et faire tomber ses voisines.
 - **Healthcheck** : obligatoire. Sans lui, le retour automatique en arrière ne fonctionne pas.
 - **Prod** : déploiement manuel (clic), uniquement depuis la branche principale.
-- **Données persistantes** : pas de base de données sur le cluster sans en parler à l'infra. Un volume Docker est local à un nœud et ne suit pas le conteneur s'il change de nœud.
-- **HTTPS** : le cluster ne sert que du HTTP (port 80) pour l'instant. Ne pas exposer d'appli sensible sur Internet avant que l'infra ait activé HTTPS.
+- **Données persistantes** : pas de base de données sur le cluster sans validation de Team Swarm. Un volume Docker est local à un nœud et ne suit pas le conteneur s'il change de nœud.
+- **HTTPS** : le cluster ne sert que du HTTP (port 80) pour l'instant. Ne pas exposer d'appli sensible sur Internet avant que Team Swarm ait activé HTTPS.
 
 ---
 
@@ -272,9 +272,9 @@ printf '%s' 'le-mot-de-passe' | docker secret create monapp_db_password_v1 -
 |---|---|---|
 | Job build : `unauthorized` sur le push | robot push mal saisi ou sans droit sur le projet | vérifier `HARBOR_PUSH_*` et les droits du robot dans Harbor |
 | Job deploy : `Permission denied (publickey)` | mauvaise clé ou variable `SSH_PRIVATE_KEY` non protégée sur une branche non protégée | vérifier la variable et que la branche est protégée |
-| Job deploy : `Host key verification failed` | `SSH_KNOWN_HOSTS` absent ou obsolète | demander à l'infra la sortie à jour de `ssh-keyscan` |
+| Job deploy : `Host key verification failed` | `SSH_KNOWN_HOSTS` absent ou obsolète | demander à Team Swarm la sortie à jour de `ssh-keyscan` |
 | Réplicas à `0/2`, `No such image` | les workers n'arrivent pas à télécharger l'image | oubli de `--with-registry-auth`, ou robot pull sans droit |
-| `x509: certificate signed by unknown authority` | les nœuds ne connaissent pas le certificat de Harbor | à corriger par l'infra (voir annexe) |
+| `x509: certificate signed by unknown authority` | les nœuds ne connaissent pas le certificat de Harbor | à corriger par Team Swarm (voir annexe) |
 | Image refusée, message de vulnérabilité | Harbor a trouvé une faille critique | mettre à jour l'image de base ou les dépendances, puis rebuild |
 | Conteneurs qui redémarrent en boucle | appli qui plante, ou healthcheck qui échoue | `docker service ps monapp_web --no-trunc` puis `docker service logs monapp_web` |
 | Conteneur tué, `OOMKilled` | limite mémoire trop basse | augmenter `limits.memory` |
@@ -282,25 +282,25 @@ printf '%s' 'le-mot-de-passe' | docker secret create monapp_db_password_v1 -
 | `502 Bad Gateway` | mauvais port dans `loadbalancer.server.port` | mettre le port réel d'écoute de l'appli |
 | Le job deploy tourne longtemps puis échoue | healthcheck jamais vert | augmenter `start_period`, vérifier la route `/health` |
 
-Si le problème persiste, contacter l'équipe infra avec : le nom de la stack, le lien du pipeline, et la sortie de `docker service ps <stack>_<service> --no-trunc`.
+Si le problème persiste, contacter Team Swarm avec : le nom de la stack, le lien du pipeline, et la sortie de `docker service ps <stack>_<service> --no-trunc`.
 
 ---
 
-## Annexe : prérequis côté infra
+## Annexe : prérequis côté Team Swarm
 
-Ces éléments sont faits **une fois par l'équipe infra**. Ils ne sont **pas encore automatisés** dans les rôles Ansible de ce dépôt.
+Ces éléments sont réalisés **une fois par Team Swarm**. Ils ne sont **pas encore automatisés** dans les rôles Ansible de ce dépôt.
 
 1. **Utilisateur `deploy-ci` sur les managers**, membre du groupe `docker`. Sa clé publique est limitée à l'API Docker dans `~deploy-ci/.ssh/authorized_keys` :
    ```
    command="docker system dial-stdio",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA... gitlab-ci
    ```
    Si la clé fuit, elle ne donne pas de shell. Elle reste toutefois puissante, puisqu'elle pilote Docker : la garder en variable *Protected*.
-2. **Certificat de Harbor** sur tous les nœuds, si Harbor utilise une autorité interne : `/etc/docker/certs.d/<harbor_host>/ca.crt`.
+2. **Certificat de Harbor** sur tous les nœuds, si Harbor utilise une autorité interne : `/etc/docker/certs.d/harbor.devops.lab/ca.crt`.
 3. **Pare-feu** : le runner GitLab doit joindre le port SSH des managers (`firewall_ssh_sources` dans l'inventaire). Les nœuds doivent joindre Harbor en 443.
-4. **DNS** : un enregistrement par application, ou un wildcard `*.<domaine>`, vers les managers.
+4. **DNS** : un enregistrement par application, ou un wildcard `*.devops.lab`, vers les managers.
 5. **Harbor**, par projet :
    - *Scan on push* activé ;
    - *Prevent vulnerable images from running* (sévérité Critical) ;
    - règle de rétention, par exemple garder les 20 derniers tags ;
    - tags immuables (optionnel).
-6. **Fournir à l'équipe** : la sortie de `ssh-keyscan` des managers, et l'accès en lecture aux managers pour les commandes du §4.
+6. **Fournir aux équipes de développement** : la sortie de `ssh-keyscan` des managers, et l'accès en lecture aux managers pour les commandes du §4.

@@ -3,16 +3,14 @@
 3 managers + 3 workers, Traefik v3.7 sur les managers. Tout tourne en VM sur **Proxmox**. Le déploiement est piloté depuis la VM **`infra`**, qui est le contrôleur Ansible.
 
 ```
-infra     10.10.10.5      contrôleur Ansible (Debian 13)
-manager1  10.10.10.11     manager + Traefik         ┐
-manager2  10.10.10.12     manager + Traefik         │ Debian 12
-manager3  10.10.10.13     manager + Traefik         │
-worker1-3 10.10.10.21-23  workers (applications)    ┘
+infra.devops.lab               10.2.1.20       contrôleur Ansible, DNS (Bind9), NTP (Chrony), dépôts Git (Debian 13)
+swarm-manager01-03.devops.lab  10.2.1.30-32    managers + Traefik        ┐ Debian 12
+swarm-worker01-03.devops.lab   10.2.1.33-35    workers (applications)    ┘
 ```
 
-> Les adresses ci-dessus sont un exemple : remplace-les par celles de ton réseau Proxmox, partout où elles apparaissent (inventaire, `cluster_cidr`).
+> Ces noms et adresses sont ceux de l'inventaire `inventories/prod`. En cas de changement, mettre à jour `hosts.yml` et `cluster_cidr`.
 
-> **Tu veux déployer une application sur le cluster ?** Voir [README-DEPLOIEMENT.md](README-DEPLOIEMENT.md) (GitLab CI → Harbor → Swarm).
+> **Déploiement d'une application sur le cluster** : voir [README-DEPLOIEMENT.md](README-DEPLOIEMENT.md) (GitLab CI → Harbor → Swarm).
 
 ## Sommaire
 
@@ -30,7 +28,6 @@ worker1-3 10.10.10.21-23  workers (applications)    ┘
 12. [Mettre à jour une version](#12-mettre-à-jour-une-version)
 13. [Choix techniques](#13-choix-techniques)
 14. [Checklist](#checklist-à-ne-pas-oublier)
-15. [Historique des changements](#historique-des-changements)
 
 ---
 
@@ -39,10 +36,10 @@ worker1-3 10.10.10.21-23  workers (applications)    ┘
 | VM | OS | vCPU | RAM | Disque |
 |---|---|---|---|---|
 | `infra` | Debian 13 | 1 | 1 Go | 10 Go |
-| `manager1` à `manager3` | Debian 12 | 2 | 2 Go | 20 Go |
-| `worker1` à `worker3` | Debian 12 | 2 | 2 Go (plus selon les applis) | 20 Go |
+| `swarm-manager01` à `03` | Debian 12 | 2 | 2 Go | 20 Go |
+| `swarm-worker01` à `03` | Debian 12 | 2 | 2 Go (plus selon les applis) | 20 Go |
 
-- Les 7 VM sont sur le **même bridge Proxmox** (ex. `vmbr1`), donc sur le même réseau (ex. `10.10.10.0/24`).
+- Les 7 VM sont sur le **même bridge Proxmox** (ex. `vmbr1`), donc sur le même réseau (`10.2.1.0/24`).
 - **IP fixes** (statiques ou réservées en DHCP) : l'inventaire et le Swarm s'appuient dessus.
 - Le **pare-feu Proxmox** (s'il est activé au niveau datacenter, nœud ou VM) doit laisser passer entre les VM : 2377/tcp, 7946/tcp+udp, 4789/udp et le protocole **ESP**, plus 80/443 vers les managers. Le pare-feu des VM elles-mêmes est géré par le rôle `firewall`.
 - Astuce : préparer un **template** Debian 12 (cloud-init : utilisateur, clé SSH, IP) puis le cloner six fois, plutôt que d'installer chaque nœud à la main.
@@ -59,14 +56,14 @@ apt update && apt install -y python3 python3-apt sudo qemu-guest-agent
 adduser --disabled-password --gecos "" deploy
 echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy
 chmod 440 /etc/sudoers.d/deploy
-hostnamectl set-hostname manager1        # nom de la VM, différent sur chaque nœud
+hostnamectl set-hostname swarm-manager01   # nom de la VM, différent sur chaque nœud
 ```
 
 L'utilisateur `deploy` est celui défini par `ansible_user` dans l'inventaire. La clé SSH de `infra` lui est ajoutée à l'étape suivante.
 
 ## 3. Préparer la VM infra (contrôleur Ansible)
 
-Tout se fait **sur `infra`**, connecté avec ton utilisateur habituel.
+Tout se fait **sur `infra`**, avec un compte d'administration disposant de `sudo`.
 
 ```bash
 sudo apt update && sudo apt install -y python3 pipx git rsync qemu-guest-agent
@@ -76,21 +73,22 @@ pipx install "ansible-core~=2.22.0"
 pipx ensurepath && exec $SHELL
 
 # Le dépôt
-git clone <url-du-gitlab>/exo-swarm.git ~/exo-swarm
+git clone https://gitlab.devops.lab/<groupe>/exo-swarm.git ~/exo-swarm
 cd ~/exo-swarm/ansible
 ansible-galaxy collection install -r requirements.yml   # versions bornées
 
 # Clé SSH dédiée à Ansible, déposée sur les 6 nœuds
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""
-for h in 10.10.10.11 10.10.10.12 10.10.10.13 10.10.10.21 10.10.10.22 10.10.10.23; do
-  ssh-copy-id deploy@$h
+for h in swarm-manager0{1..3} swarm-worker0{1..3}; do
+  ssh-copy-id deploy@$h.devops.lab
 done
 ```
 
-Pour pouvoir faire `ssh manager1` depuis `infra`, ajoute les nœuds dans `/etc/hosts` de `infra` et un `~/.ssh/config` :
+Pour pouvoir faire `ssh swarm-manager01` depuis `infra`, ajouter dans `~/.ssh/config` :
 
 ```
-Host manager* worker*
+Host swarm-*
+  HostName %h.devops.lab
   User deploy
 ```
 
@@ -100,14 +98,15 @@ Host manager* worker*
 
 Sur `infra`, dans `~/exo-swarm/ansible` :
 
-1. `inventories/prod/hosts.yml` : les IP des 6 VM.
+1. `inventories/prod/hosts.yml` : les noms et IP des 6 VM (déjà renseignés).
 2. `inventories/prod/group_vars/all.yml` :
    - `ansible_user: deploy`
-   - `cluster_cidr` : le réseau du bridge Proxmox (ex. `10.10.10.0/24`)
-   - `firewall_ssh_sources` : idéalement l'IP de `infra` uniquement (ex. `["10.10.10.5/32"]`)
-   - `traefik_domain`
+   - `cluster_cidr` : le réseau du cluster (`10.2.1.0/24`)
+   - `firewall_ssh_sources` : `["10.2.1.20/32"]`, soit `infra` uniquement (ajouter le runner GitLab s'il déploie sur les managers)
+   - `chrony_servers` : `["10.2.1.20"]`, les nœuds prennent l'heure sur `infra`
+   - `traefik_domain` : `devops.lab`
 
-> `ansible.cfg` pointe par défaut sur l'inventaire `lab` (ancien lab local). Sur Proxmox, on passe **toujours** `-i inventories/prod/hosts.yml`.
+> `ansible.cfg` pointe par défaut sur l'inventaire `lab` (lab local Vagrant). Sur Proxmox, on passe **toujours** `-i inventories/prod/hosts.yml`.
 
 ## 5. Vérifier qu'Ansible voit tout le monde
 
@@ -128,7 +127,7 @@ Ce qui se passe, dans l'ordre :
 
 | Étape | Rôle | Détail |
 |---|---|---|
-| 1 | `common` | paquets de base, **chrony** (heure synchronisée : indispensable pour Raft et TLS) |
+| 1 | `common` | paquets de base, **chrony** synchronisé sur `infra` (heure commune : indispensable pour Raft et TLS) |
 | 2 | `firewall` | **ufw** : SSH, ports Swarm seulement depuis `cluster_cidr`, ESP (overlay chiffré), 80/443 sur les managers, tout le reste refusé |
 | 3 | `docker` | dépôt Docker (format deb822), `/etc/docker/daemon.json` (**logs limités à 100 Mo par conteneur**), Docker **29.9.3 épinglé et bloqué** (`apt hold`) |
 | 4 | `swarm` | lit l'état Swarm de chaque nœud, choisit un manager **déjà actif** comme référence, n'initialise un cluster que si aucun manager n'en fait partie, puis jonction des managers **un par un**, puis des workers |
@@ -139,28 +138,28 @@ Ce qui se passe, dans l'ordre :
 Depuis `infra` :
 
 ```bash
-ssh manager1 sudo docker node ls          # 3 managers (1 Leader, 2 Reachable) + 3 workers
-ssh manager1 sudo docker service ls       # traefik_socket-proxy 3/3, traefik_traefik 3/3
-ssh manager1 sudo docker service ps traefik_traefik   # état "Running" + healthcheck
-curl -i http://10.10.10.11                # Traefik répond (404 tant qu'aucune appli n'est routée)
+ssh swarm-manager01 sudo docker node ls          # 3 managers (1 Leader, 2 Reachable) + 3 workers
+ssh swarm-manager01 sudo docker service ls       # traefik_socket-proxy 3/3, traefik_traefik 3/3
+ssh swarm-manager01 sudo docker service ps traefik_traefik   # état "Running" + healthcheck
+curl -i http://10.2.1.30                  # Traefik répond (404 tant qu'aucune appli n'est routée)
 ```
 
 Pour tester le routage de bout en bout, déployer temporairement la stack `whoami` :
 
 ```bash
 ansible-playbook -i inventories/prod/hosts.yml site.yml -e traefik_deploy_whoami=true
-curl -H "Host: whoami.<traefik_domain>" http://10.10.10.11
-curl -H "Host: whoami.<traefik_domain>" http://10.10.10.12   # n'importe quel manager répond
-ssh manager1 sudo docker stack rm whoami                     # nettoyage après le test
+curl -H "Host: whoami.devops.lab" http://10.2.1.30
+curl -H "Host: whoami.devops.lab" http://10.2.1.31    # n'importe quel manager répond
+ssh swarm-manager01 sudo docker stack rm whoami                     # nettoyage après le test
 ```
 
 Autres contrôles :
 
 ```bash
-ssh manager1 cat /etc/docker/daemon.json          # max-size 20m, max-file 5
-ssh manager1 sudo ufw status verbose              # règles du pare-feu
-ssh manager1 sudo docker network inspect traefik-public --format '{{.Options}}'   # encrypted:true
-ssh manager1 apt-mark showhold                    # docker-ce, docker-ce-cli
+ssh swarm-manager01 cat /etc/docker/daemon.json          # max-size 20m, max-file 5
+ssh swarm-manager01 sudo ufw status verbose              # règles du pare-feu
+ssh swarm-manager01 sudo docker network inspect traefik-public --format '{{.Options}}'   # encrypted:true
+ssh swarm-manager01 apt-mark showhold                    # docker-ce, docker-ce-cli
 ```
 
 ## 8. Tester l'idempotence
@@ -169,22 +168,22 @@ Relancer `ansible-playbook -i inventories/prod/hosts.yml site.yml` : il ne doit 
 
 ## 9. Tester la haute dispo
 
-Éteindre `manager1` depuis l'interface Proxmox (**Shutdown**), ou en CLI sur l'hôte Proxmox : `qm shutdown <vmid>`.
+Éteindre `swarm-manager01` depuis l'interface Proxmox (**Shutdown**), ou en CLI sur l'hôte Proxmox : `qm shutdown <vmid>`.
 
 ```bash
 # depuis infra
-ssh manager2 sudo docker node ls          # un nouveau Leader est élu
-curl -i http://10.10.10.12                # Traefik répond toujours
+ssh swarm-manager02 sudo docker node ls          # un nouveau Leader est élu
+curl -i http://10.2.1.31                  # Traefik répond toujours
 ```
 
-Le playbook fonctionne aussi **avec manager1 éteint**. Le rôle `swarm` prend alors un autre manager actif comme référence, et Traefik se déploie sur le premier manager joignable :
+Le playbook fonctionne aussi **avec swarm-manager01 éteint**. Le rôle `swarm` prend alors un autre manager actif comme référence, et Traefik se déploie sur le premier manager joignable :
 
 ```bash
 ansible-playbook -i inventories/prod/hosts.yml site.yml
-# manager1 apparaît "UNREACHABLE" : c'est normal, le reste du cluster est géré
+# swarm-manager01 apparaît "UNREACHABLE" : c'est normal, le reste du cluster est géré
 ```
 
-Puis redémarrer `manager1` dans Proxmox (**Start** ou `qm start <vmid>`).
+Puis redémarrer `swarm-manager01` dans Proxmox (**Start** ou `qm start <vmid>`).
 
 Avec 3 managers, le cluster tolère **1** manager en panne, pas 2.
 
@@ -195,17 +194,17 @@ Avec 3 managers, le cluster tolère **1** manager en panne, pas 2.
 Un manager réinstallé (Docker vierge, ex. VM recréée depuis le template Proxmox) **rejoint le cluster existant**, il n'en crée pas un nouveau. Mais l'ancienne entrée du nœud reste dans le cluster, à l'état `Down`. Il faut la retirer :
 
 ```bash
-# depuis infra, après avoir recréé manager1 (même IP, étape 2 refaite, clé SSH redéposée)
-ssh-keygen -R 10.10.10.11                           # sa clé d'hôte SSH a changé
-ssh manager2 sudo docker node ls                    # repérer l'ancien manager1 "Down"
-ssh manager2 sudo docker node demote <ID_ANCIEN>
-ssh manager2 sudo docker node rm <ID_ANCIEN>
-ansible-playbook -i inventories/prod/hosts.yml site.yml   # manager1 rejoint comme nouveau manager
+# depuis infra, après avoir recréé swarm-manager01 (même IP, étape 2 refaite, clé SSH redéposée)
+ssh-keygen -R swarm-manager01.devops.lab            # sa clé d'hôte SSH a changé
+ssh swarm-manager02 sudo docker node ls                    # repérer l'ancien swarm-manager01 "Down"
+ssh swarm-manager02 sudo docker node demote <ID_ANCIEN>
+ssh swarm-manager02 sudo docker node rm <ID_ANCIEN>
+ansible-playbook -i inventories/prod/hosts.yml site.yml   # swarm-manager01 rejoint comme nouveau manager
 ```
 
 ## 11. Boucle de travail
 
-- Modifier le code (sur ton poste ou directement sur `infra`), commit, push sur GitLab.
+- Modifier le code (sur un poste de travail ou directement sur `infra`), commit, push sur GitLab.
 - Sur `infra` : `cd ~/exo-swarm && git pull`, puis relancer le playbook.
 - Avant une modification risquée : faire un **snapshot Proxmox** des VM concernées (et de `infra`) pour pouvoir revenir en arrière.
 
@@ -232,9 +231,9 @@ Procédure : changer la version → commit/push → `git pull` sur `infra` → s
 ## 13. Choix techniques
 
 - **Contrôleur dédié** : Ansible ne tourne que sur la VM `infra`. La clé SSH qui donne accès aux nœuds n'existe qu'à cet endroit.
-- **Leader dynamique** : le rôle `swarm` lit `docker info` sur chaque nœud et prend comme référence un manager déjà dans le Swarm. Il n'y a plus de dépendance à `manager1`, et un manager réinstallé ne crée plus un second cluster.
+- **Leader dynamique** : le rôle `swarm` lit `docker info` sur chaque nœud et prend comme référence un manager déjà dans le Swarm. Aucun manager n'est indispensable, et un manager réinstallé rejoint le cluster existant au lieu d'en créer un second.
 - **Jonction résiliente** : `remote_addrs` contient tous les managers actifs, pas un seul.
-- **Socket proxy** : Traefik ne monte plus `/var/run/docker.sock`. Il passe par `tecnativa/docker-socket-proxy`, qui n'autorise que la lecture des services, tâches, réseaux et nœuds, sur un réseau overlay interne et chiffré. Le `:ro` sur le socket ne protégeait rien : lire l'API Docker d'un manager donne accès aux secrets et à la configuration du cluster.
+- **Socket proxy** : Traefik ne monte pas `/var/run/docker.sock`. Il passe par `tecnativa/docker-socket-proxy`, qui n'autorise que la lecture des services, tâches, réseaux et nœuds, sur un réseau overlay interne et chiffré. Monter le socket, même en `:ro`, ne protège rien : lire l'API Docker d'un manager donne accès aux secrets et à la configuration du cluster.
 - **Logs** : driver `json-file`, `max-size: 20m` et `max-file: 5`, soit **100 Mo maximum par conteneur**. Réglable via `docker_log_max_size` et `docker_log_max_file`. Ne s'applique qu'aux conteneurs créés après le changement.
 - **Pas de `live-restore`** dans `daemon.json` : cette option est incompatible avec Swarm.
 - **Pare-feu** : les ports Swarm, dont 4789/udp (VXLAN), ne sont ouverts que depuis le réseau du cluster. Attention : les ports publiés par Docker (80 de Traefik) passent par la chaîne FORWARD et **ne sont pas filtrés par ufw**. Pour les restreindre, il faut agir sur la chaîne `DOCKER-USER` (ou sur le pare-feu Proxmox).
@@ -250,14 +249,14 @@ ansible/
   requirements.yml          collections (versions bornées)
   site.yml                  common, firewall, docker → swarm → traefik
   inventories/prod/         inventaire Proxmox : hosts.yml + group_vars/all.yml
-  inventories/lab/          ancien lab local (Vagrant)
+  inventories/lab/          lab local (Vagrant)
   roles/
     common/                 paquets de base, chrony
     firewall/               ufw
     docker/                 dépôt, daemon.json, Docker épinglé, handler de redémarrage
     swarm/                  init / jonction avec choix dynamique du leader
     traefik/                réseau, stack Traefik + socket-proxy, stack whoami
-scripts/                    préparation de l'ancien lab Vagrant (non utilisé sur Proxmox)
+scripts/                    préparation du lab Vagrant (non utilisé sur Proxmox)
 ```
 
 ---
@@ -269,7 +268,7 @@ scripts/                    préparation de l'ancien lab Vagrant (non utilisé s
 - [ ] IP fixes pour les 7 VM
 - [ ] `cluster_cidr` renseigné dans l'inventaire
 - [ ] SSH vers les nœuds limité à `infra` (`firewall_ssh_sources`)
-- [ ] Heure synchronisée partout (chrony, fait par le rôle `common`)
+- [ ] Heure synchronisée partout sur `infra` (chrony, rôle `common` + `chrony_servers`)
 - [ ] `advertise_addr` = IP du réseau du cluster (pas une autre interface)
 - [x] Versions épinglées (Traefik, Docker, images, collections)
 - [x] Logs Docker limités (100 Mo par conteneur)
@@ -279,25 +278,4 @@ scripts/                    préparation de l'ancien lab Vagrant (non utilisé s
 - [ ] Sauvegarde de `/var/lib/docker/swarm` sur un manager (et sauvegardes Proxmox / PBS des VM)
 - [ ] Option : `docker swarm update --autolock=true` (chiffre les clés Raft au repos ; la clé de déverrouillage est alors à conserver)
 - [ ] Clé privée SSH uniquement sur `infra`, jamais commitée
-- [ ] Option : `docker node update --availability drain managerX` pour ne pas faire tourner les applis sur les managers
-
-## Historique des changements
-
-**Documentation (décembre 2026)** : le README décrit le déploiement sur Proxmox, piloté depuis la VM `infra`, au lieu du lab Vagrant sur le PC.
-
-**Revue et corrections (décembre 2026)**
-
-| Problème | Correction |
-|---|---|
-| Leader fixé sur `manager1` : le playbook échouait si manager1 était éteint, et un manager1 réinstallé aurait créé un **second Swarm** | Choix dynamique d'un manager actif, init seulement si aucun manager n'est actif, garde-fou si un manager est injoignable, jonction via tous les managers |
-| Play Traefik limité à `swarm_managers[0]` | Joué sur `swarm_managers` en `run_once` (premier manager joignable) |
-| Traefik `v3.7` en lab mais `v3.6` en prod, tags flottants, `whoami:latest`, Docker et collections non épinglés | Tout épinglé dans les defaults des rôles : Traefik `v3.7.22`, Docker `29.9.3` (+ `apt hold`), collections bornées |
-| Socket Docker monté dans Traefik (`:ro` inefficace) | `docker-socket-proxy` en lecture seule, sur un réseau interne chiffré |
-| Logs Docker sans limite | `daemon.json` : 5 × 20 Mo = 100 Mo par conteneur, redémarrage Docker un nœud à la fois |
-| Pare-feu seulement dans la checklist | Rôle `firewall` (ufw) |
-| Overlay en clair | `traefik-public` et `socket-proxy` chiffrés (IPsec) |
-| API Traefik activée même avec le dashboard désactivé | Options `--api` seulement si le dashboard est activé ; ajout de `--ping` + healthcheck |
-| Pas de stratégie de mise à jour | `update_config` (rollback automatique) sur Traefik et whoami, `max_replicas_per_node: 1` sur whoami |
-| Dépôt Docker : architecture codée en dur, ancien format `.list`, `apt update` à chaque exécution | Format deb822 sans architecture forcée, `cache_valid_time` |
-| `vagrant` dans le groupe docker partout (équivalent root) | `docker_users` vide par défaut |
-| ansible-core 2.18 (plus maintenu) sur Debian 12 | Contrôleur en Debian 13, ansible-core 2.22 |
+- [ ] Option : `docker node update --availability drain swarm-manager0X` pour ne pas faire tourner les applis sur les managers

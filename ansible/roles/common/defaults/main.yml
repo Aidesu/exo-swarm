@@ -1,0 +1,2 @@
+# Serveurs NTP internes. Vide = configuration chrony de la distribution (pool public).
+chrony_servers: []
